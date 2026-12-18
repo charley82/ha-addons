@@ -1,6 +1,6 @@
-# Personlig assistent – Home Assistant add-on (v0.1)
+# Personlig assistent – Home Assistant add-on (v0.2)
 
-Martins personlige assistent. Du skriver til den på Telegram. Den uddelegerer opgaver til 12 roller, beder om lov på Telegram før den handler, og viser i HA's sidebjælke, hvem der arbejder på hvad.
+Martins personlige assistent. Du skriver til den på Telegram. Den uddelegerer opgaver til 13 roller, inkl. Monitorering, beder om lov på Telegram før den handler, og viser i HA's sidebjælke, hvem der arbejder på hvad.
 
 ## Det skal du bruge
 
@@ -8,14 +8,16 @@ Martins personlige assistent. Du skriver til den på Telegram. Den uddelegerer o
 - **En Telegram-bot.** Skriv til @BotFather, vælg `/newbot`, og gem det token, du får.
 - **Dit Telegram chat-id.** Skriv til @userinfobot, så svarer den med dit id.
 
-## Installation (lokalt add-on)
+## Installation
 
-1. Kopiér mappen `personlig_assistent` til `/addons/` på HA-maskinen, f.eks. med Samba- eller SSH-add-on'et.
-2. Gå til **Indstillinger → Add-ons → Add-on-butik**, vælg **⋮ → Søg efter opdateringer**, og find **Personlig assistent** under "Lokale add-ons".
-3. Installér add-on'et. Bygningen tager et par minutter første gang.
-4. Udfyld `anthropic_api_key`, `telegram_token` og `telegram_chat_id` under **Konfiguration**.
-5. Start add-on'et. Slå **Vis i sidebjælke** til.
-6. Skriv "hej" til din bot på Telegram.
+1. Tilføj repoet `https://github.com/charley82/ha-addons` under Indstillinger → Apps → ⋮ → Repositories.
+2. Installér **Personlig assistent**.
+3. Udfyld `anthropic_api_key`, `telegram_token` og `telegram_chat_id` under **Konfiguration**, og start add-on'et.
+4. Skriv "hej" til din bot på Telegram.
+
+## Kill switch
+
+`/stop` på Telegram, den røde knap på dashboardet eller rollen Monitorering ved fare stopper al aktivitet. Kun du kan genoptage med `/fortsaet` eller knappen. `/status` viser, hvem der arbejder.
 
 ## Sådan virker adgangen
 
