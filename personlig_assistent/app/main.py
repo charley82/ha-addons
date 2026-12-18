@@ -1,0 +1,241 @@
+"""Personlig assistent: Telegram som brugerflade, Claude Agent SDK som hjerne,
+gatekeeper med grants og et dashboard via HA Ingress."""
+import asyncio
+import json
+import os
+import uuid
+
+import uvicorn
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    HookMatcher,
+    TextBlock,
+)
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+import db
+import tools
+from roles import PA_PROMPT, build_agents
+from tools import ha_server, mem_server, mon_server
+from web import api
+
+OPTS = json.load(open("/data/options.json"))
+os.environ["ANTHROPIC_API_KEY"] = OPTS["anthropic_api_key"]
+CHAT_ID = int(OPTS["telegram_chat_id"])
+
+# ---------- Gatekeeper ----------
+
+# Læse og kladder: frit.
+FREE = {
+    "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
+    "mcp__ha__get_state", "mcp__ha__list_states",
+    "mcp__mem__recall", "mcp__mem__remember", "mcp__mem__list_grants",
+    # Monitorering: at læse loggen og at trække nødstoppet må aldrig vente på godkendelse.
+    "mcp__mon__activity", "mcp__mon__running_tasks", "mcp__mon__pull_kill_switch",
+}
+# Forbudt: aldrig, uanset grants.
+FORBIDDEN_WORDS = ("trade", "order", "transfer", "payment", "password", "handel", "betal")
+SUBAGENT_TOOLS = ("Task", "Agent")
+
+telegram_app: Application | None = None
+pending: dict[str, asyncio.Future] = {}
+
+
+def _decision(kind: str, reason: str = "") -> dict:
+    out = {"hookEventName": "PreToolUse", "permissionDecision": kind}
+    if reason:
+        out["permissionDecisionReason"] = reason
+    return {"hookSpecificOutput": out}
+
+
+async def ask_martin(agent: str, tool: str, tool_input: dict) -> str:
+    """Sender en godkendelse til Telegram og venter op til 10 min. på svar."""
+    key = uuid.uuid4().hex[:10]
+    fut = asyncio.get_running_loop().create_future()
+    pending[key] = fut
+    text = (
+        f"🔐 *{agent}* vil bruge `{tool}`\n"
+        f"```\n{json.dumps(tool_input, ensure_ascii=False, indent=1)[:800]}\n```"
+    )
+    buttons = InlineKeyboardMarkup([[
+        InlineKeyboardButton("Ja én gang", callback_data=f"{key}|once"),
+        InlineKeyboardButton("Ja altid", callback_data=f"{key}|always"),
+        InlineKeyboardButton("Nej", callback_data=f"{key}|no"),
+    ]])
+    await telegram_app.bot.send_message(CHAT_ID, text, reply_markup=buttons, parse_mode="Markdown")
+    try:
+        return await asyncio.wait_for(fut, timeout=600)
+    except asyncio.TimeoutError:
+        return "no"
+    finally:
+        pending.pop(key, None)
+
+
+async def kill_all(reason: str):
+    """Kill switch: afbryd det der kører, afvis ventende godkendelser og giv Martin besked."""
+    for fut in list(pending.values()):
+        if not fut.done():
+            fut.set_result("no")
+    try:
+        if client:
+            await client.interrupt()
+    except Exception as e:  # noqa: BLE001 – stoppet skal altid gennemføres
+        db.log_event("system", "fejl", f"interrupt fejlede: {e}")
+    if telegram_app:
+        await telegram_app.bot.send_message(
+            CHAT_ID, f"🛑 KILL SWITCH: al aktivitet er stoppet.\n{reason}\n\nSkriv /fortsaet for at genoptage."
+        )
+
+
+async def pre_tool(input_data, tool_use_id, context):
+    tool = input_data.get("tool_name", "")
+    tool_input = input_data.get("tool_input", {}) or {}
+    agent = input_data.get("agent_type") or "assistent"
+
+    # Kill switch slår alt andet: intet værktøj kører, mens den er aktiv.
+    if db.is_killed():
+        db.log_event(agent, "blokeret", f"{tool} (kill switch aktiv)")
+        return _decision("deny", "Kill switch er aktiv. Stop arbejdet og vent på Martin.")
+
+    if tool in SUBAGENT_TOOLS:
+        sub = tool_input.get("subagent_type", "?")
+        db.task_start(tool_use_id, sub, tool_input.get("description", ""))
+        db.log_event(sub, "start", tool_input.get("description", ""))
+        return _decision("allow")
+
+    if any(w in tool.lower() for w in FORBIDDEN_WORDS):
+        db.log_event(agent, "afvist", f"{tool} (forbudt)")
+        return _decision("deny", "Forbudt handling: penge, handel og adgangskoder er aldrig tilladt.")
+
+    if tool in FREE or db.has_grant(tool):
+        db.log_event(agent, "værktøj", tool)
+        return _decision("allow")
+
+    answer = await ask_martin(agent, tool, tool_input)
+    if answer == "always":
+        db.add_grant(agent, tool, "udfør", "Givet via Telegram")
+    if answer in ("once", "always"):
+        db.log_event(agent, "godkendt", f"{tool} ({answer})")
+        return _decision("allow")
+    db.log_event(agent, "afvist", tool)
+    return _decision("deny", "Martin afviste handlingen eller svarede ikke.")
+
+
+async def post_tool(input_data, tool_use_id, context):
+    if input_data.get("tool_name") in SUBAGENT_TOOLS:
+        db.task_end(tool_use_id)
+        db.log_event(input_data.get("tool_input", {}).get("subagent_type", "?"), "færdig", "")
+    return {}
+
+
+# ---------- Telegram ----------
+
+client: ClaudeSDKClient | None = None
+lock = asyncio.Lock()
+
+
+async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.id != CHAT_ID or not update.message or not update.message.text:
+        return
+    if db.is_killed():
+        await update.message.reply_text("🛑 Kill switch er aktiv. Skriv /fortsaet for at genoptage.")
+        return
+    async with lock:
+        db.log_event("Martin", "besked", update.message.text)
+        await client.query(update.message.text)
+        parts = []
+        async for msg in client.receive_response():
+            if isinstance(msg, AssistantMessage):
+                parts += [b.text for b in msg.content if isinstance(b, TextBlock)]
+        reply = "\n\n".join(parts).strip() or "(intet svar)"
+    for i in range(0, len(reply), 4000):
+        await update.message.reply_text(reply[i:i + 4000])
+
+
+async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    key, answer = q.data.split("|", 1)
+    fut = pending.get(key)
+    if fut and not fut.done():
+        fut.set_result(answer)
+    label = {"once": "✅ Godkendt én gang", "always": "✅ Godkendt altid", "no": "❌ Afvist"}[answer]
+    await q.edit_message_text(f"{q.message.text}\n\n{label}")
+
+
+async def cmd_stop(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.id != CHAT_ID:
+        return
+    db.set_killed(True, "Martin", "Telegram /stop")
+    await kill_all("Stoppet af dig via /stop.")
+
+
+async def cmd_resume(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.id != CHAT_ID:
+        return
+    db.set_killed(False, "Martin", "Telegram /fortsaet")
+    await update.message.reply_text("▶️ Genoptaget. Assistenten tager imod opgaver igen.")
+
+
+async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.id != CHAT_ID:
+        return
+    snap = db.snapshot()
+    lines = ["🛑 Kill switch AKTIV" if snap["killed"] else "✅ Kører normalt"]
+    lines += [f"• {t['agent']}: {t['description']}" for t in snap["running"]] or ["Ingen opgaver i gang."]
+    await update.message.reply_text("\n".join(lines))
+
+
+# ---------- Start ----------
+
+async def main():
+    global client, telegram_app
+    db.init()
+    os.makedirs("/data/work", exist_ok=True)
+
+    options = ClaudeAgentOptions(
+        system_prompt=PA_PROMPT,
+        model=OPTS.get("model") or None,
+        agents=build_agents(),
+        mcp_servers={"ha": ha_server, "mem": mem_server, "mon": mon_server},
+        hooks={
+            "PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool])],
+            "PostToolUse": [HookMatcher(matcher=None, hooks=[post_tool])],
+        },
+        cwd="/data/work",
+    )
+
+    async with ClaudeSDKClient(options=options) as c:
+        client = c
+        # concurrent_updates: godkendelsesknapper skal kunne behandles, mens en besked stadig er i gang.
+        telegram_app = (
+            Application.builder().token(OPTS["telegram_token"]).concurrent_updates(True).build()
+        )
+        tools.on_kill = kill_all
+        api.state.on_kill = kill_all
+        telegram_app.add_handler(CommandHandler("stop", cmd_stop))
+        telegram_app.add_handler(CommandHandler("fortsaet", cmd_resume))
+        telegram_app.add_handler(CommandHandler("status", cmd_status))
+        telegram_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+        telegram_app.add_handler(CallbackQueryHandler(on_button))
+        await telegram_app.initialize()
+        await telegram_app.start()
+        await telegram_app.updater.start_polling()
+        db.log_event("system", "start", "Assistenten er startet")
+
+        server = uvicorn.Server(uvicorn.Config(api, host="0.0.0.0", port=8099, log_level="warning"))
+        await server.serve()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

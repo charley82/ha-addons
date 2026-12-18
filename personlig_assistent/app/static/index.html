@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistent</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #111418; color: #e6e8eb; margin: 0; padding: 20px; }
+  h1 { font-size: 22px; font-weight: 500; margin: 0 0 4px; }
+  h2 { font-size: 15px; font-weight: 500; color: #9aa3ad; margin: 28px 0 10px; text-transform: none; }
+  .sub { color: #9aa3ad; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .card { background: #1b2027; border: 1px solid #2a313a; border-radius: 10px; padding: 12px; }
+  .card.on { border-color: #3d8bfd; background: #16233a; }
+  .card b { display: block; font-weight: 500; margin-bottom: 4px; }
+  .card small { color: #9aa3ad; font-size: 12px; line-height: 1.4; display: block; }
+  .status { font-size: 12px; margin-top: 8px; color: #6b7480; }
+  .on .status { color: #7fb2ff; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid #232932; vertical-align: top; }
+  th { color: #9aa3ad; font-weight: 500; }
+  .pa { background: #1b2027; border: 1px solid #2a313a; border-radius: 10px; padding: 14px; margin-top: 16px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+  .kill { background: #c62828; color: #fff; border: 0; border-radius: 10px; padding: 14px 22px; font-size: 16px; font-weight: 500; cursor: pointer; }
+  .kill.resume { background: #2e7d32; }
+  .banner { display: none; background: #3a1414; border: 1px solid #c62828; color: #ffb4b4; border-radius: 10px; padding: 12px 14px; margin-top: 16px; }
+  .killed .banner { display: block; }
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <h1>Assistent-organisationen</h1>
+    <div class="sub" id="updated">Henter …</div>
+  </div>
+  <button type="button" class="kill" id="killbtn">🛑 Stop alt</button>
+</div>
+<div class="banner">Kill switch er aktiv. Ingen agenter må gøre noget, før du genoptager.</div>
+
+<div class="pa"><b>Personlig assistent</b> <span class="sub" id="pa-status"></span></div>
+
+<h2>Roller</h2>
+<div class="grid" id="roles"></div>
+
+<h2>Seneste hændelser</h2>
+<table><thead><tr><th>Tid</th><th>Hvem</th><th>Hvad</th><th>Detalje</th></tr></thead><tbody id="events"></tbody></table>
+
+<h2>Grants (givne rettigheder)</h2>
+<table><thead><tr><th>Givet</th><th>Agent</th><th>Værktøj</th><th>Niveau</th></tr></thead><tbody id="grants"></tbody></table>
+
+<h2>Seneste beslutninger</h2>
+<table><thead><tr><th>Tid</th><th>Beslutning</th></tr></thead><tbody id="decisions"></tbody></table>
+
+<script>
+function row(cells) {
+  const tr = document.createElement('tr');
+  cells.forEach(c => { const td = document.createElement('td'); td.textContent = c ?? ''; tr.appendChild(td); });
+  return tr;
+}
+function fill(id, rows) {
+  const el = document.getElementById(id);
+  el.replaceChildren(...rows);
+}
+let killed = false;
+const killbtn = document.getElementById('killbtn');
+function showKill() {
+  document.body.classList.toggle('killed', killed);
+  killbtn.textContent = killed ? '▶️ Genoptag' : '🛑 Stop alt';
+  killbtn.classList.toggle('resume', killed);
+}
+killbtn.addEventListener('click', async () => {
+  killbtn.disabled = true;
+  try {
+    await fetch(killed ? 'api/resume' : 'api/kill', { method: 'POST' });
+    killed = !killed;
+    showKill();
+  } finally {
+    killbtn.disabled = false;
+    refresh();
+  }
+});
+async function refresh() {
+  try {
+    const s = await (await fetch('api/state')).json();
+    killed = s.killed;
+    showKill();
+    const running = {};
+    s.running.forEach(t => { running[t.agent] = t.description; });
+
+    fill('roles', s.roles.map(r => {
+      const d = document.createElement('div');
+      d.className = 'card' + (running[r.key] !== undefined ? ' on' : '');
+      const b = document.createElement('b'); b.textContent = r.title;
+      const sm = document.createElement('small'); sm.textContent = r.description;
+      const st = document.createElement('div'); st.className = 'status';
+      st.textContent = running[r.key] !== undefined ? 'Arbejder: ' + (running[r.key] || 'opgave') : 'Ledig';
+      d.append(b, sm, st);
+      return d;
+    }));
+    document.getElementById('pa-status').textContent =
+      s.running.length ? `· ${s.running.length} opgave(r) i gang` : '· ledig';
+    fill('events', s.events.map(e => row([e.ts.slice(11), e.agent, e.kind, e.detail])));
+    fill('grants', s.grants.map(g => row([g.granted_at, g.agent, g.tool, g.level])));
+    fill('decisions', s.decisions.map(d => row([d.ts, d.text])));
+    document.getElementById('updated').textContent = 'Opdateret ' + new Date().toLocaleTimeString('da-DK');
+  } catch (e) {
+    document.getElementById('updated').textContent = 'Kan ikke hente status';
+  }
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
