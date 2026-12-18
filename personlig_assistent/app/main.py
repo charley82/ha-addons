@@ -37,7 +37,7 @@ CHAT_ID = int(OPTS["telegram_chat_id"])
 
 # Læse og kladder: frit.
 FREE = {
-    "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite",
+    "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch",
     "mcp__ha__get_state", "mcp__ha__list_states",
     "mcp__mem__recall", "mcp__mem__remember", "mcp__mem__list_grants",
     # Monitorering: at læse loggen og at trække nødstoppet må aldrig vente på godkendelse.
@@ -46,6 +46,15 @@ FREE = {
 # Forbudt: aldrig, uanset grants.
 FORBIDDEN_WORDS = ("trade", "order", "transfer", "payment", "password", "handel", "betal")
 SUBAGENT_TOOLS = ("Task", "Agent")
+# HA-domæner, hvor "Ja altid" ikke tilbydes: de spørger hver gang.
+SENSITIVE_DOMAINS = {"lock", "alarm_control_panel", "cover", "homeassistant", "hassio", "script", "automation"}
+
+
+def scope_of(tool: str, tool_input: dict) -> str:
+    """Hvad en grant gælder for. For HA-services er det domænet, f.eks. 'light'."""
+    if tool == "mcp__ha__call_service":
+        return str(tool_input.get("domain", "?"))
+    return "*"
 
 telegram_app: Application | None = None
 pending: dict[str, asyncio.Future] = {}
@@ -58,20 +67,21 @@ def _decision(kind: str, reason: str = "") -> dict:
     return {"hookSpecificOutput": out}
 
 
-async def ask_martin(agent: str, tool: str, tool_input: dict) -> str:
+async def ask_martin(agent: str, tool: str, tool_input: dict, scope: str) -> str:
     """Sender en godkendelse til Telegram og venter op til 10 min. på svar."""
     key = uuid.uuid4().hex[:10]
     fut = asyncio.get_running_loop().create_future()
     pending[key] = fut
+    scope_txt = f" ({scope})" if scope != "*" else ""
     text = (
-        f"🔐 *{agent}* vil bruge `{tool}`\n"
+        f"🔐 *{agent}* vil bruge `{tool}`{scope_txt}\n"
         f"```\n{json.dumps(tool_input, ensure_ascii=False, indent=1)[:800]}\n```"
     )
-    buttons = InlineKeyboardMarkup([[
-        InlineKeyboardButton("Ja én gang", callback_data=f"{key}|once"),
-        InlineKeyboardButton("Ja altid", callback_data=f"{key}|always"),
-        InlineKeyboardButton("Nej", callback_data=f"{key}|no"),
-    ]])
+    row = [InlineKeyboardButton("Ja én gang", callback_data=f"{key}|once")]
+    if scope not in SENSITIVE_DOMAINS:
+        row.append(InlineKeyboardButton(f"Ja altid{scope_txt}", callback_data=f"{key}|always"))
+    row.append(InlineKeyboardButton("Nej", callback_data=f"{key}|no"))
+    buttons = InlineKeyboardMarkup([row])
     await telegram_app.bot.send_message(CHAT_ID, text, reply_markup=buttons, parse_mode="Markdown")
     try:
         return await asyncio.wait_for(fut, timeout=600)
@@ -117,13 +127,14 @@ async def pre_tool(input_data, tool_use_id, context):
         db.log_event(agent, "afvist", f"{tool} (forbudt)")
         return _decision("deny", "Forbudt handling: penge, handel og adgangskoder er aldrig tilladt.")
 
-    if tool in FREE or db.has_grant(tool):
-        db.log_event(agent, "værktøj", tool)
+    scope = scope_of(tool, tool_input)
+    if tool in FREE or (scope not in SENSITIVE_DOMAINS and db.has_grant(tool, scope)):
+        db.log_event(agent, "værktøj", tool if scope == "*" else f"{tool} ({scope})")
         return _decision("allow")
 
-    answer = await ask_martin(agent, tool, tool_input)
-    if answer == "always":
-        db.add_grant(agent, tool, "udfør", "Givet via Telegram")
+    answer = await ask_martin(agent, tool, tool_input, scope)
+    if answer == "always" and scope not in SENSITIVE_DOMAINS:
+        db.add_grant(agent, tool, scope, "udfør", "Givet via Telegram")
     if answer in ("once", "always"):
         db.log_event(agent, "godkendt", f"{tool} ({answer})")
         return _decision("allow")
@@ -169,7 +180,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     fut = pending.get(key)
     if fut and not fut.done():
         fut.set_result(answer)
-    label = {"once": "✅ Godkendt én gang", "always": "✅ Godkendt altid", "no": "❌ Afvist"}[answer]
+    label = {"once": "✅ Godkendt én gang", "always": "✅ Godkendt altid (for dette område)", "no": "❌ Afvist"}[answer]
     await q.edit_message_text(f"{q.message.text}\n\n{label}")
 
 

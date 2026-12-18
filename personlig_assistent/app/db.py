@@ -33,6 +33,12 @@ def init():
                 key TEXT PRIMARY KEY, value TEXT);
             """
         )
+        # v0.3: grants gælder pr. scope (f.eks. HA-domænet "light"), ikke hele værktøjet.
+        cols = [r["name"] for r in c.execute("PRAGMA table_info(grants)")]
+        if "scope" not in cols:
+            c.execute("ALTER TABLE grants ADD COLUMN scope TEXT")
+        # Brede grants til call_service fra v0.2 fjernes: de gav adgang til alle services.
+        c.execute("DELETE FROM grants WHERE tool='mcp__ha__call_service' AND (scope IS NULL OR scope='*')")
         # Opgaver der stadig stod som "running" ved sidste stop, er afbrudt.
         c.execute("UPDATE tasks SET status='afbrudt', ended_at=? WHERE status='running'", (now(),))
 
@@ -61,16 +67,18 @@ def recent_events(limit: int = 50):
         return [dict(r) for r in rows]
 
 
-def has_grant(tool: str) -> bool:
+def has_grant(tool: str, scope: str = "*") -> bool:
     with _conn() as c:
-        return c.execute("SELECT 1 FROM grants WHERE tool=?", (tool,)).fetchone() is not None
+        return c.execute(
+            "SELECT 1 FROM grants WHERE tool=? AND scope=?", (tool, scope)
+        ).fetchone() is not None
 
 
-def add_grant(agent: str, tool: str, level: str = "udfør", note: str = ""):
+def add_grant(agent: str, tool: str, scope: str = "*", level: str = "udfør", note: str = ""):
     with _conn() as c:
         c.execute(
-            "INSERT INTO grants (agent, tool, level, granted_at, note) VALUES (?,?,?,?,?)",
-            (agent, tool, level, now(), note),
+            "INSERT INTO grants (agent, tool, scope, level, granted_at, note) VALUES (?,?,?,?,?,?)",
+            (agent, tool, scope, level, now(), note),
         )
 
 

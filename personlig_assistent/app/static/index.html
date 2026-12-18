@@ -46,7 +46,7 @@
 <table><thead><tr><th>Tid</th><th>Hvem</th><th>Hvad</th><th>Detalje</th></tr></thead><tbody id="events"></tbody></table>
 
 <h2>Grants (givne rettigheder)</h2>
-<table><thead><tr><th>Givet</th><th>Agent</th><th>Værktøj</th><th>Niveau</th></tr></thead><tbody id="grants"></tbody></table>
+<table><thead><tr><th>Givet</th><th>Agent</th><th>Værktøj</th><th>Område</th><th>Niveau</th></tr></thead><tbody id="grants"></tbody></table>
 
 <h2>Seneste beslutninger</h2>
 <table><thead><tr><th>Tid</th><th>Beslutning</th></tr></thead><tbody id="decisions"></tbody></table>
@@ -100,7 +100,7 @@ async function refresh() {
     document.getElementById('pa-status').textContent =
       s.running.length ? `· ${s.running.length} opgave(r) i gang` : '· ledig';
     fill('events', s.events.map(e => row([e.ts.slice(11), e.agent, e.kind, e.detail])));
-    fill('grants', s.grants.map(g => row([g.granted_at, g.agent, g.tool, g.level])));
+    fill('grants', s.grants.map(g => row([g.granted_at, g.agent, g.tool, g.scope || '*', g.level])));
     fill('decisions', s.decisions.map(d => row([d.ts, d.text])));
     document.getElementById('updated').textContent = 'Opdateret ' + new Date().toLocaleTimeString('da-DK');
   } catch (e) {
