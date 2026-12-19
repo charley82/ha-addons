@@ -135,3 +135,19 @@ def snapshot():
             "grants": [dict(r) for r in c.execute("SELECT * FROM grants ORDER BY id DESC")],
             "decisions": [dict(r) for r in c.execute("SELECT * FROM decisions ORDER BY id DESC LIMIT 10")],
         }
+
+
+# ---------- Små nøgle/værdi-indstillinger (f.eks. Google-adgang) ----------
+
+def get_value(key: str) -> str | None:
+    with _conn() as c:
+        row = c.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+
+def set_value(key: str, value: str | None):
+    with _conn() as c:
+        if value is None:
+            c.execute("DELETE FROM state WHERE key=?", (key,))
+        else:
+            c.execute("INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)", (key, value))

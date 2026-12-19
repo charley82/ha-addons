@@ -25,6 +25,11 @@
   .kill.resume { background: #2e7d32; }
   .banner { display: none; background: #3a1414; border: 1px solid #c62828; color: #ffb4b4; border-radius: 10px; padding: 12px 14px; margin-top: 16px; }
   .killed .banner { display: block; }
+  .btn { background: #2a313a; color: #e6e8eb; border: 1px solid #3a434e; border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
+  .btn.primary { background: #3d8bfd; border-color: #3d8bfd; color: #fff; }
+  input.code { width: 100%; box-sizing: border-box; background: #111418; color: #e6e8eb; border: 1px solid #3a434e; border-radius: 8px; padding: 8px; font-size: 13px; margin: 8px 0; }
+  .steps { color: #9aa3ad; font-size: 13px; line-height: 1.5; margin: 8px 0 0; }
+  .err { color: #ff8a80; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -38,6 +43,22 @@
 <div class="banner">Kill switch er aktiv. Ingen agenter må gøre noget, før du genoptager.</div>
 
 <div class="pa"><b>Personlig assistent</b> <span class="sub" id="pa-status"></span></div>
+
+<h2>Google (Gmail og Kalender)</h2>
+<div class="pa" id="google">
+  <span id="g-status" class="sub">Henter …</span>
+  <div id="g-actions" style="margin-top:10px"></div>
+  <div id="g-connect" style="display:none">
+    <ol class="steps">
+      <li>Log ind med din Google-konto i det nye vindue og giv adgang.</li>
+      <li>Til sidst viser browseren en fejlside på <b>localhost</b>. Det er meningen.</li>
+      <li>Kopiér hele adressen fra adresselinjen og indsæt den her:</li>
+    </ol>
+    <input class="code" id="g-url" placeholder="http://localhost/?state=…&amp;code=…" autocomplete="off">
+    <button type="button" class="btn primary" id="g-save">Gem adgang</button>
+  </div>
+  <div class="err" id="g-err"></div>
+</div>
 
 <h2>Roller</h2>
 <div class="grid" id="roles"></div>
@@ -102,11 +123,69 @@ async function refresh() {
     fill('events', s.events.map(e => row([e.ts.slice(11), e.agent, e.kind, e.detail])));
     fill('grants', s.grants.map(g => row([g.granted_at, g.agent, g.tool, g.scope || '*', g.level])));
     fill('decisions', s.decisions.map(d => row([d.ts, d.text])));
+    if (s.google) gRender(s.google);
     document.getElementById('updated').textContent = 'Opdateret ' + new Date().toLocaleTimeString('da-DK');
   } catch (e) {
     document.getElementById('updated').textContent = 'Kan ikke hente status';
   }
 }
+let gState = null;
+function gRender(g) {
+  const key = JSON.stringify(g);
+  if (key === gState) return;
+  gState = key;
+  const st = document.getElementById('g-status');
+  const act = document.getElementById('g-actions');
+  act.replaceChildren();
+  if (!g.configured) {
+    st.textContent = 'Ikke sat op: udfyld google_client_id og google_client_secret under add-on\'ets Konfiguration og genstart.';
+    return;
+  }
+  if (g.connected) {
+    st.textContent = `✅ Forbundet ${g.account ? 'som ' + g.account : ''} siden ${g.connected_at}`;
+    const b = document.createElement('button');
+    b.className = 'btn'; b.type = 'button'; b.textContent = 'Afbryd Google';
+    b.onclick = async () => { await fetch('api/google/disconnect', { method: 'POST' }); refresh(); };
+    act.append(b);
+    document.getElementById('g-connect').style.display = 'none';
+  } else {
+    st.textContent = 'Ikke forbundet.';
+    const b = document.createElement('button');
+    b.className = 'btn primary'; b.type = 'button'; b.textContent = 'Forbind Google';
+    b.onclick = gStart;
+    act.append(b);
+  }
+}
+async function gStart() {
+  const err = document.getElementById('g-err');
+  err.textContent = '';
+  const win = window.open('', '_blank');
+  const r = await fetch('api/google/auth_url');
+  const d = await r.json();
+  if (!r.ok) { if (win) win.close(); err.textContent = d.error; return; }
+  if (win) win.location = d.url; else window.open(d.url, '_blank');
+  document.getElementById('g-connect').style.display = 'block';
+}
+document.getElementById('g-save').addEventListener('click', async () => {
+  const btn = document.getElementById('g-save');
+  const err = document.getElementById('g-err');
+  err.textContent = '';
+  btn.disabled = true;
+  try {
+    const r = await fetch('api/google/connect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: document.getElementById('g-url').value }),
+    });
+    const d = await r.json();
+    if (!r.ok) { err.textContent = d.error; return; }
+    document.getElementById('g-url').value = '';
+    gState = null;
+    refresh();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 refresh();
 setInterval(refresh, 3000);
 </script>

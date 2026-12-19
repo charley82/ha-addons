@@ -2,10 +2,11 @@
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 import db
+import google_api
 from roles import role_list
 
 api = FastAPI()
@@ -23,6 +24,7 @@ def index():
 def state():
     snap = db.snapshot()
     snap["roles"] = role_list()
+    snap["google"] = google_api.status()
     return snap
 
 
@@ -56,3 +58,31 @@ async def chat(body: ChatIn):
 def resume():
     db.set_killed(False, "Martin", "Dashboard-knap")
     return {"killed": False}
+
+
+# ---------- Google-forbindelse (kun via Ingress, dvs. kræver HA-login) ----------
+
+@api.get("/api/google/auth_url")
+def google_auth_url():
+    try:
+        return {"url": google_api.auth_url()}
+    except RuntimeError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+class GoogleCode(BaseModel):
+    url: str
+
+
+@api.post("/api/google/connect")
+async def google_connect(body: GoogleCode):
+    try:
+        return await google_api.finish_auth(body.url)
+    except RuntimeError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@api.post("/api/google/disconnect")
+async def google_disconnect():
+    await google_api.disconnect()
+    return google_api.status()

@@ -1,6 +1,7 @@
 """Værktøjer der kører inde i add-on'et: Home Assistant via Supervisor-API'et og hukommelsen."""
 import json
 import os
+from datetime import datetime, timedelta, timezone
 
 import httpx
 from claude_agent_sdk import create_sdk_mcp_server, tool
@@ -87,7 +88,33 @@ async def call_service(args):
     return _text("OK" if r.status_code == 200 else f"Fejl {r.status_code}: {r.text}")
 
 
-ha_server = create_sdk_mcp_server("ha", "0.1.0", tools=[get_state, list_states, search_states, call_service])
+@tool(
+    "calendar_events",
+    "Læs aftaler fra en kalender i Home Assistant (f.eks. calendar.korebog eller calendar.affalddk_ankjaer_301). "
+    "start og end som ISO-tid; standard er de næste 7 dage.",
+    {
+        "type": "object",
+        "properties": {
+            "entity_id": {"type": "string"},
+            "start": {"type": "string"},
+            "end": {"type": "string"},
+        },
+        "required": ["entity_id"],
+    },
+)
+async def calendar_events(args):
+    start = args.get("start") or datetime.now(timezone.utc).isoformat()
+    end = args.get("end") or (datetime.fromisoformat(start.replace("Z", "+00:00")) + timedelta(days=7)).isoformat()
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(
+            f"{HA_URL}/calendars/{args['entity_id']}", headers=HA_HEADERS, params={"start": start, "end": end}
+        )
+    return _text(r.json() if r.status_code == 200 else f"Fejl {r.status_code}: {r.text}")
+
+
+ha_server = create_sdk_mcp_server(
+    "ha", "0.1.0", tools=[get_state, list_states, search_states, calendar_events, call_service]
+)
 
 
 # ---------- Hukommelse ----------

@@ -25,21 +25,27 @@ from telegram.ext import (
 )
 
 import db
+import google_api
 import tools
 from roles import PA_PROMPT, build_agents
+from google_api import google_server
 from tools import ha_server, mem_server, mon_server
 from web import api
 
 OPTS = json.load(open("/data/options.json"))
 os.environ["ANTHROPIC_API_KEY"] = OPTS["anthropic_api_key"]
 CHAT_ID = int(OPTS["telegram_chat_id"])
+google_api.configure(OPTS.get("google_client_id", ""), OPTS.get("google_client_secret", ""))
 
 # ---------- Gatekeeper ----------
 
 # Læse og kladder: frit.
 FREE = {
     "Read", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch",
-    "mcp__ha__get_state", "mcp__ha__list_states",
+    "mcp__ha__get_state", "mcp__ha__list_states", "mcp__ha__search_states", "mcp__ha__calendar_events",
+    # Google: læse mail og kalender og lave mailkladder. Der findes intet værktøj til at sende eller slette.
+    "mcp__google__gmail_search", "mcp__google__gmail_read", "mcp__google__gmail_create_draft",
+    "mcp__google__calendar_list_calendars", "mcp__google__calendar_list_events",
     "mcp__mem__recall", "mcp__mem__remember", "mcp__mem__list_grants",
     # Monitorering: at læse loggen og at trække nødstoppet må aldrig vente på godkendelse.
     "mcp__mon__activity", "mcp__mon__running_tasks", "mcp__mon__pull_kill_switch",
@@ -55,6 +61,8 @@ def scope_of(tool: str, tool_input: dict) -> str:
     """Hvad en grant gælder for. For HA-services er det domænet, f.eks. 'light'."""
     if tool == "mcp__ha__call_service":
         return str(tool_input.get("domain", "?"))
+    if tool == "mcp__google__calendar_create_event":
+        return "google_kalender"
     return "*"
 
 telegram_app: Application | None = None
@@ -269,7 +277,7 @@ async def main():
         system_prompt=PA_PROMPT,
         model=OPTS.get("model") or None,
         agents=build_agents(),
-        mcp_servers={"ha": ha_server, "mem": mem_server, "mon": mon_server},
+        mcp_servers={"ha": ha_server, "mem": mem_server, "mon": mon_server, "google": google_server},
         hooks={
             "PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool])],
             "PostToolUse": [HookMatcher(matcher=None, hooks=[post_tool])],

@@ -1,5 +1,5 @@
 name: Personlig assistent
-version: "0.4.2"
+version: "0.5.0"
 slug: personlig_assistent
 description: Martins personlige assistent med subagenter, grants og dashboard
 arch:
@@ -17,8 +17,12 @@ options:
   telegram_token: ""
   telegram_chat_id: 0
   model: "claude-sonnet-5-5"
+  google_client_id: ""
+  google_client_secret: ""
 schema:
   anthropic_api_key: password
   telegram_token: password
   telegram_chat_id: int
   model: str
+  google_client_id: str?
+  google_client_secret: password?
