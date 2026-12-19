@@ -1,5 +1,5 @@
 name: Personlig assistent
-version: "0.4.1"
+version: "0.4.2"
 slug: personlig_assistent
 description: Martins personlige assistent med subagenter, grants og dashboard
 arch:

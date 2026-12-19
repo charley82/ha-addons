@@ -3,7 +3,7 @@ from claude_agent_sdk import AgentDefinition
 
 READ = ["Read", "Glob", "Grep"]
 WEB = ["WebSearch", "WebFetch"]
-HA_READ = ["mcp__ha__get_state", "mcp__ha__list_states"]
+HA_READ = ["mcp__ha__get_state", "mcp__ha__list_states", "mcp__ha__search_states"]
 HA_ACT = ["mcp__ha__call_service"]
 MEM = ["mcp__mem__recall", "mcp__mem__remember"]
 
@@ -37,7 +37,12 @@ ROLES = {
         "PV-controller",
         "Solceller, batteri og elpriser: overvåger Growatt og Aura-priser i Home Assistant og foreslår styring.",
         "Du styrer Martins solcelleanlæg og husbatteri via Home Assistant. "
-        "Læs frit. Ændringer i batteriets opladning kræver grant.",
+        "Growatt-inverteren hedder HHM0DA808K i HA: alle dens entities starter med "
+        "sensor.hhm0da808k_ eller number.hhm0da808k_ (søg med search_states('hhm0da808k')). "
+        "Aktuel solcelleproduktion = summen af sensor.hhm0da808k_input_1_wattage til input_4_wattage (W). "
+        "Batteri: hhm0da808k_battery_*. Net: hhm0da808k_import_power og export_power. "
+        "Elpriser: Aura FlexEl timepris (søg efter 'aura' eller 'nordpool'). "
+        "Læs frit. Ændringer i batteriets opladning (number.hhm0da808k_*) kræver grant.",
         HA_READ + HA_ACT + MEM,
     ),
     "adgang": (

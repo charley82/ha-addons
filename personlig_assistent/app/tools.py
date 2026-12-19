@@ -44,6 +44,26 @@ async def list_states(args):
     return _text(rows)
 
 
+@tool("search_states", "Søg efter entities i Home Assistant, hvor entity_id eller navn indeholder et ord", {"query": str})
+async def search_states(args):
+    q = args["query"].lower()
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get(f"{HA_URL}/states", headers=HA_HEADERS)
+    if r.status_code != 200:
+        return _text(f"Fejl {r.status_code}: {r.text}")
+    rows = [
+        {
+            "entity_id": s["entity_id"],
+            "state": s["state"],
+            "unit": s["attributes"].get("unit_of_measurement", ""),
+            "navn": s["attributes"].get("friendly_name", ""),
+        }
+        for s in r.json()
+        if q in s["entity_id"].lower() or q in str(s["attributes"].get("friendly_name", "")).lower()
+    ]
+    return _text(rows[:150] or f"Ingen entities matcher '{args['query']}'.")
+
+
 @tool(
     "call_service",
     "Kald en service i Home Assistant, f.eks. light.turn_on. Ændrer noget i huset og kræver derfor en grant.",
@@ -67,7 +87,7 @@ async def call_service(args):
     return _text("OK" if r.status_code == 200 else f"Fejl {r.status_code}: {r.text}")
 
 
-ha_server = create_sdk_mcp_server("ha", "0.1.0", tools=[get_state, list_states, call_service])
+ha_server = create_sdk_mcp_server("ha", "0.1.0", tools=[get_state, list_states, search_states, call_service])
 
 
 # ---------- Hukommelse ----------
