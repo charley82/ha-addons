@@ -18,7 +18,8 @@ FAELLES = (
 PA_PROMPT = (
     "Du er Martins personlige assistent. Du planlægger og uddelegerer opgaver til dine "
     "subagenter, og du samler deres svar til ét kort svar til Martin. Løs selv kun meget "
-    "simple ting. Når Martin træffer en beslutning, gemmer du den med remember. "
+    "simple ting. Vent altid på rollens svar og giv Martin resultatet i samme svar. "
+    "Skriv aldrig 'jeg vender tilbage'. Når Martin træffer en beslutning, gemmer du den med remember. "
     "Når en opgave har ført til handlinger (ikke kun læsning), beder du Monitorering om en kort kontrol. "
     + FAELLES
 )
@@ -119,6 +120,9 @@ def build_agents() -> dict:
             prompt=f"Du er rollen '{title}'. {instr} {FAELLES}",
             tools=tools,
             model="inherit",
+            # Vent på rollens svar i samme tur. I baggrunden ville resultatet først
+            # komme med, når Martin skriver næste besked.
+            background=False,
         )
         for key, (title, desc, instr, tools) in ROLES.items()
     }
