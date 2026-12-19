@@ -11,6 +11,7 @@ from claude_agent_sdk import (
     ClaudeAgentOptions,
     ClaudeSDKClient,
     HookMatcher,
+    ResultMessage,
     TextBlock,
 )
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -155,22 +156,72 @@ client: ClaudeSDKClient | None = None
 lock = asyncio.Lock()
 
 
+async def tg_send(text: str):
+    """Send tekst til Martin på Telegram, delt i stykker under Telegrams grænse."""
+    if not telegram_app or not text.strip():
+        return
+    for i in range(0, len(text), 4000):
+        await telegram_app.bot.send_message(CHAT_ID, text[i:i + 4000])
+
+
+async def _typing_loop():
+    """Viser "skriver…" i Telegram, indtil opgaven stopper (Telegram fjerner den efter ~5 sek.)."""
+    try:
+        while True:
+            await telegram_app.bot.send_chat_action(CHAT_ID, "typing")
+            await asyncio.sleep(4)
+    except asyncio.CancelledError:
+        pass
+    except Exception:  # noqa: BLE001 – en manglende "skriver…" må aldrig stoppe en opgave
+        pass
+
+
+async def run_query(text: str, source: str) -> str:
+    """Kører én opgave hos assistenten.
+
+    Hovedagentens tekst sendes til Telegram, i samme øjeblik den er skrevet (ikke først når
+    hele opgaven, inkl. Monitorerings efterkontrol, er færdig). Subagenternes interne tekst
+    sendes ikke. Returnerer hele svaret, så /api/chat kan give det videre til Claude.
+    """
+    if db.is_killed():
+        return "🛑 Kill switch er aktiv. Skriv /fortsaet for at genoptage."
+    async with lock:
+        db.log_event("Martin", "besked" if source == "telegram" else f"besked via {source}", text)
+        if source != "telegram":
+            await tg_send(f"🗣 Via {source}: {text}")
+        typing = asyncio.create_task(_typing_loop())
+        parts: list[str] = []
+        try:
+            await client.query(text)
+            async for msg in client.receive_response():
+                if isinstance(msg, AssistantMessage) and msg.parent_tool_use_id is None:
+                    chunk = "\n\n".join(b.text for b in msg.content if isinstance(b, TextBlock)).strip()
+                    if chunk:
+                        parts.append(chunk)
+                        await tg_send(chunk)
+                elif isinstance(msg, ResultMessage):
+                    if not parts and msg.result:
+                        parts.append(msg.result)
+                        await tg_send(msg.result)
+                    if msg.is_error:
+                        db.log_event("system", "fejl", f"{msg.subtype}: {msg.errors}")
+                    break
+        except Exception as e:  # noqa: BLE001 – Martin skal altid have besked om fejl
+            db.log_event("system", "fejl", repr(e))
+            parts.append(f"⚠️ Fejl: {e}")
+            await tg_send(f"⚠️ Fejl: {e}")
+        finally:
+            typing.cancel()
+    return "\n\n".join(parts).strip() or "(intet svar)"
+
+
 async def on_message(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.id != CHAT_ID or not update.message or not update.message.text:
         return
     if db.is_killed():
         await update.message.reply_text("🛑 Kill switch er aktiv. Skriv /fortsaet for at genoptage.")
         return
-    async with lock:
-        db.log_event("Martin", "besked", update.message.text)
-        await client.query(update.message.text)
-        parts = []
-        async for msg in client.receive_response():
-            if isinstance(msg, AssistantMessage):
-                parts += [b.text for b in msg.content if isinstance(b, TextBlock)]
-        reply = "\n\n".join(parts).strip() or "(intet svar)"
-    for i in range(0, len(reply), 4000):
-        await update.message.reply_text(reply[i:i + 4000])
+    await run_query(update.message.text, "telegram")
 
 
 async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -234,6 +285,7 @@ async def main():
         )
         tools.on_kill = kill_all
         api.state.on_kill = kill_all
+        api.state.chat = run_query
         telegram_app.add_handler(CommandHandler("stop", cmd_stop))
         telegram_app.add_handler(CommandHandler("fortsaet", cmd_resume))
         telegram_app.add_handler(CommandHandler("status", cmd_status))

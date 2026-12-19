@@ -1,4 +1,4 @@
-# Personlig assistent – Home Assistant add-on (v0.2)
+# Personlig assistent – Home Assistant add-on (v0.4)
 
 Martins personlige assistent. Du skriver til den på Telegram. Den uddelegerer opgaver til 13 roller, inkl. Monitorering, beder om lov på Telegram før den handler, og viser i HA's sidebjælke, hvem der arbejder på hvad.
 
@@ -14,6 +14,10 @@ Martins personlige assistent. Du skriver til den på Telegram. Den uddelegerer o
 2. Installér **Personlig assistent**.
 3. Udfyld `anthropic_api_key`, `telegram_token` og `telegram_chat_id` under **Konfiguration**, og start add-on'et.
 4. Skriv "hej" til din bot på Telegram.
+
+## Tal med assistenten via Claude
+
+`POST /api/chat` med `{"message": "..."}` (via HA Ingress, kræver HA-login) sender en opgave til assistenten og returnerer svaret. Claude bruger det gennem connectoren "Home Assistant Martin", så Martin kan tale med Claude, og Claude taler med assistenten. Alt spejles til Telegram. Godkendelser går kun til Martin på Telegram.
 
 ## Kill switch
 

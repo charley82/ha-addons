@@ -3,12 +3,14 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 
 import db
 from roles import role_list
 
 api = FastAPI()
 api.state.on_kill = None  # sættes af main.py
+api.state.chat = None  # sættes af main.py
 INDEX = Path(__file__).parent / "static" / "index.html"
 
 
@@ -31,6 +33,23 @@ async def kill():
     if api.state.on_kill:
         await api.state.on_kill("Stoppet af dig fra dashboardet.")
     return {"killed": True}
+
+
+class ChatIn(BaseModel):
+    message: str
+    source: str = "Claude"
+
+
+@api.post("/api/chat")
+async def chat(body: ChatIn):
+    """Lader Claude (via Martins HA-connector) tale med assistenten. Svaret spejles til Telegram.
+
+    Godkendelser af handlinger går stadig kun til Martin på Telegram.
+    """
+    if not api.state.chat:
+        return {"reply": "Assistenten er ikke klar endnu."}
+    reply = await api.state.chat(body.message, body.source[:40] or "Claude")
+    return {"reply": reply}
 
 
 @api.post("/api/resume")
