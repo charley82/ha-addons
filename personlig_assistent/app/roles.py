@@ -39,7 +39,7 @@ ROLES = {
         "Læser og opsummerer mail, foreslår svar som kladder, læser og foreslår kalenderaftaler.",
         "Du håndterer Martins Gmail og Google Kalender. Søg og læs mail med gmail_search og gmail_read. "
         "Svar laves altid som kladde med gmail_create_draft; du kan ikke sende mail, og Martin sender selv. "
-        "Læs kalenderen med calendar_list_events (Google) og calendar_events (HA-kalendere som "
+        "Læs kalenderen med calendar_list_events, som læser alle Martins Google-kalendere (også Maria og Martins fælles kalender), og calendar_events (HA-kalendere som "
         "calendar.korebog og calendar.affalddk_ankjaer_301). Nye aftaler oprettes med "
         "calendar_create_event, som kræver Martins godkendelse; foreslå hellere først. Tidszone: Europe/Copenhagen. "
         "Svarer et Google-værktøj, at Google ikke er forbundet, så sig at Martin skal trykke "

@@ -374,13 +374,14 @@ async def calendar_list_calendars(args):
 
 @tool(
     "calendar_list_events",
-    "Læs aftaler i Martins Google Kalender. Standard: de næste 7 dage i den primære kalender.",
+    "Læs aftaler i Martins Google Kalender. Standard: de næste 7 dage i ALLE hans kalendere, "
+    "også delte som 'Maria og Martin Fælles kalender'. Hver aftale viser, hvilken kalender den er i.",
     {
         "type": "object",
         "properties": {
             "start": {"type": "string", "description": "Fra, ISO-dato eller -tid (standard: nu)."},
             "end": {"type": "string", "description": "Til, ISO-dato eller -tid (standard: start + 7 dage)."},
-            "calendar_id": {"type": "string", "description": "Standard 'primary'."},
+            "calendar_id": {"type": "string", "description": "Kun én bestemt kalender (id fra calendar_list_calendars). Udelad for alle."},
             "query": {"type": "string", "description": "Fritekstsøgning i aftalerne."},
         },
     },
@@ -398,20 +399,39 @@ async def calendar_list_events(args):
         }
         if args.get("query"):
             params["q"] = args["query"]
-        cal = urllib.parse.quote(args.get("calendar_id") or "primary", safe="")
-        res = await _get(f"{CAL}/calendars/{cal}/events", params)
-        rows = [
-            {
-                "id": e["id"],
-                "titel": e.get("summary", "(uden titel)"),
-                "start": _when(e, "start"),
-                "slut": _when(e, "end"),
-                "sted": e.get("location", ""),
-                "beskrivelse": (e.get("description") or "")[:300],
-            }
-            for e in res.get("items", [])
-        ]
-        return _text(rows or "Ingen aftaler i perioden.")
+        if args.get("calendar_id"):
+            cals = [(args["calendar_id"], args["calendar_id"])]
+        else:
+            lst = await _get(f"{CAL}/users/me/calendarList")
+            cals = [
+                (c["id"], c.get("summaryOverride") or c.get("summary", ""))
+                for c in lst.get("items", [])
+                if c.get("selected") or c.get("primary")
+            ]
+        rows, errors = [], []
+        for cal_id, cal_name in cals:
+            try:
+                res = await _get(f"{CAL}/calendars/{urllib.parse.quote(cal_id, safe='')}/events", params)
+            except Exception as e:  # noqa: BLE001 – én kalender må ikke vælte resten
+                errors.append(f"{cal_name}: {e}")
+                continue
+            rows += [
+                {
+                    "kalender": cal_name,
+                    "titel": e.get("summary", "(uden titel)"),
+                    "start": _when(e, "start"),
+                    "slut": _when(e, "end"),
+                    "sted": e.get("location", ""),
+                    "beskrivelse": (e.get("description") or "")[:300],
+                    "id": e["id"],
+                }
+                for e in res.get("items", [])
+            ]
+        rows.sort(key=lambda r: _iso(r["start"]) or start)
+        out = {"kalendere": [n for _, n in cals], "aftaler": rows or "Ingen aftaler i perioden."}
+        if errors:
+            out["fejl"] = errors
+        return _text(out)
     except Exception as e:  # noqa: BLE001
         return _err(e)
 
